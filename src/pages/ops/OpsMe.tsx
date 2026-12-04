@@ -6,19 +6,23 @@ import { useAuth } from '@/hooks/useAuth'
 import { Spinner } from '@/components/ui/Spinner'
 import {
   composeBuilderCommissionDescription, commissionSourceLabel,
+  type CommissionSource,
 } from '@/lib/commissionDisplay'
 
 interface Row {
   id: string
   status: 'pending' | 'earned' | 'paid' | 'void'
-  source: 'native' | 'builder'
+  source: CommissionSource
   description: string | null
   amount_cents: number
   earned_at: string | null
   paid_at: string | null
   paid_reference: string | null
   quote_id: string | null
+  needs_review: boolean
   builder: { name: string } | null
+  // Resale rows have quote_id null; the join is still present but
+  // returns null for them.
   quote: {
     id: string
     external_id: string | null
@@ -28,6 +32,14 @@ interface Row {
     platform: { name: string } | null
     lead: { customer: { full_name: string | null } | null } | null
   } | null
+}
+
+function sourceBadgeBg(source: CommissionSource): string {
+  switch (source) {
+    case 'builder': return '#DCE6F0'
+    case 'resale':  return '#E6DCE6'
+    case 'native':  return '#E4E1D4'
+  }
 }
 
 function describeRow(r: Row): string {
@@ -56,7 +68,7 @@ export function OpsMe() {
       const { data, error } = await supabase.from('commissions')
         .select(`
           id, status, source, description, amount_cents, earned_at, paid_at,
-          paid_reference, quote_id,
+          paid_reference, quote_id, needs_review,
           builder:builders(name),
           quote:quotes!commissions_quote_id_fkey(id, external_id, price_cents, total_cents, external_platform_name,
             platform:catalog_platforms(name),
@@ -124,7 +136,14 @@ export function OpsMe() {
                     </td>
                     <td className="px-3 py-1.5 text-xs text-[var(--color-muted)]">{r.quote?.lead?.customer?.full_name ?? '—'}</td>
                     <td className="px-3 py-1.5 text-xs text-[var(--color-muted)]">{r.builder?.name ?? '—'}</td>
-                    <td className="px-3 py-1.5 text-xs uppercase tracking-wide text-[var(--color-muted)]">{commissionSourceLabel(r.source)}</td>
+                    <td className="px-3 py-1.5">
+                      <span
+                        className="inline-block px-1.5 py-0.5 text-[10px] uppercase tracking-wide rounded"
+                        style={{ backgroundColor: sourceBadgeBg(r.source) }}
+                      >
+                        {commissionSourceLabel(r.source)}
+                      </span>
+                    </td>
                     <td className="px-3 py-1.5 text-xs uppercase tracking-wide">{r.status}</td>
                     <td className="px-3 py-1.5 text-right">${(r.amount_cents / 100).toLocaleString()}</td>
                     <td className="px-3 py-1.5 text-xs text-[var(--color-muted)]">{r.earned_at ? new Date(r.earned_at).toLocaleDateString() : '—'}</td>

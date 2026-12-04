@@ -16,11 +16,12 @@
 //   Body: { event_id, event_type, payload }
 //
 // Event types:
-//   quote.upserted       → upsert quotes (builder_id, external_id)
-//   contract.upserted    → upsert contracts (builder_id, external_id)
-//   payment.received     → append quote_payments
-//   commission.upserted  → upsert commissions (builder_id, external_id)
-//   build.milestone      → append quote_milestones
+//   quote.upserted            → upsert quotes (builder_id, external_id)
+//   contract.upserted         → upsert contracts (builder_id, external_id)
+//   payment.received          → append quote_payments
+//   commission.upserted       → upsert quote-based commissions
+//   build.milestone           → append quote_milestones
+//   resale_commission.earned  → upsert resale commissions (quote_id null)
 //
 // HH owns commissions.paid: a later commission.upserted with status
 // 'void' on a row we already marked 'paid' sets conflict=true and
@@ -51,11 +52,11 @@ function timingSafeEqual(a: string, b: string): boolean {
 }
 
 type EventType = 'quote.upserted' | 'contract.upserted' | 'payment.received'
-  | 'commission.upserted' | 'build.milestone'
+  | 'commission.upserted' | 'build.milestone' | 'resale_commission.earned'
 
 const KNOWN_EVENT_TYPES: ReadonlySet<string> = new Set<EventType>([
   'quote.upserted', 'contract.upserted', 'payment.received',
-  'commission.upserted', 'build.milestone',
+  'commission.upserted', 'build.milestone', 'resale_commission.earned',
 ])
 
 interface Envelope { event_id: string; event_type: EventType; payload: any }
@@ -192,11 +193,12 @@ async function processEvent(admin: any, builderId: string, env: Envelope): Promi
   }
   try {
     switch (env.event_type) {
-      case 'quote.upserted':      await handleQuoteUpserted(admin, builderId, env.payload); break
-      case 'contract.upserted':   await handleContractUpserted(admin, builderId, env.payload); break
-      case 'payment.received':    await handlePaymentReceived(admin, builderId, env.payload); break
-      case 'commission.upserted': await handleCommissionUpserted(admin, builderId, env.payload); break
-      case 'build.milestone':     await handleBuildMilestone(admin, builderId, env.payload); break
+      case 'quote.upserted':           await handleQuoteUpserted(admin, builderId, env.payload); break
+      case 'contract.upserted':        await handleContractUpserted(admin, builderId, env.payload); break
+      case 'payment.received':         await handlePaymentReceived(admin, builderId, env.payload); break
+      case 'commission.upserted':      await handleCommissionUpserted(admin, builderId, env.payload); break
+      case 'build.milestone':          await handleBuildMilestone(admin, builderId, env.payload); break
+      case 'resale_commission.earned': await handleResaleCommissionEarned(admin, builderId, env.payload); break
       default: throw new Error(`unknown event_type: ${env.event_type}`)
     }
     await admin.from('builder_webhook_events').update({ processed_at: new Date().toISOString() })
@@ -497,4 +499,47 @@ async function handleBuildMilestone(admin: any, builderId: string, p: any) {
     reached_at: p.reached_at ?? new Date().toISOString(),
     external_id: p.external_id,
   })
+}
+
+// resale_commission.earned — ECD brokers a car's resale and tells HH
+// which rep earned what. These commissions aren't tied to a quote, so
+// quote_id stays null. ECD sends the final amount; HH never
+// recalculates it. HH owns 'paid' identically to quote-based rows.
+//
+// rep_email that doesn't resolve to a profile is NOT a rejection —
+// the row lands as Unassigned with needs_review=true so an operator
+// can pick it up on /ops/commissions.
+async function handleResaleCommissionEarned(admin: any, builderId: string, p: any) {
+  if (!p.external_id) throw new Error('resale_commission.earned missing external_id')
+  const repId = await resolveRep(admin, p.rep_email ?? null)
+  const needsReview = p.rep_email ? repId == null : true
+  const existing = await admin.from('commissions').select('id, status')
+    .eq('builder_id', builderId).eq('external_id', p.external_id).maybeSingle()
+  const incomingStatus = p.status ?? 'earned'
+  const base = {
+    builder_id: builderId,
+    profile_id: repId,
+    quote_id: null,
+    external_id: p.external_id,
+    source: 'resale',
+    description: p.description ?? null,
+    amount_cents: Number(p.amount_cents ?? 0),
+    earned_at: p.earned_at ?? new Date().toISOString(),
+    needs_review: needsReview,
+    updated_at: new Date().toISOString(),
+  }
+  if (existing.data?.id) {
+    // HH owns 'paid' exactly like the quote-based path. Connect
+    // walking a paid row back to earned/void keeps paid + flags
+    // conflict.
+    if (existing.data.status === 'paid' && incomingStatus !== 'paid') {
+      await admin.from('commissions').update({ ...base, conflict: true })
+        .eq('id', existing.data.id)
+    } else {
+      await admin.from('commissions').update({ ...base, status: incomingStatus })
+        .eq('id', existing.data.id)
+    }
+  } else {
+    await admin.from('commissions').insert({ ...base, status: incomingStatus })
+  }
 }

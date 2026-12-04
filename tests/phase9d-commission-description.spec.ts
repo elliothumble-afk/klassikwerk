@@ -199,13 +199,16 @@ test('builder commission description composes at ingest when Connect omits it', 
   }
 })
 
-test('existing 9 ECD commissions have composed descriptions after backfill', async () => {
+test('ECD commissions have composed descriptions after backfill', async () => {
+  // Written when 9 ECD commissions existed; Connect has since sent
+  // more, so we assert "at least 9" and verify EVERY row — old and
+  // new — has a composed description with Connect ref + $ amount.
   const rows = await sql<{ external_id: string; description: string | null }>(
     `select external_id, description from commissions
       where builder_id = '20000000-0000-0000-0000-000000000003'
         and source = 'builder'
       order by external_id`)
-  expect(rows.length).toBe(9)
+  expect(rows.length).toBeGreaterThanOrEqual(9)
   for (const r of rows) {
     expect(r.description, `${r.external_id} description`).toBeTruthy()
     // Every ECD commission external_id has the form

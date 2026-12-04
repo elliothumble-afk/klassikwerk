@@ -7,6 +7,7 @@ import { useAuth } from '@/hooks/useAuth'
 import { Spinner } from '@/components/ui/Spinner'
 import {
   composeBuilderCommissionDescription, commissionSourceLabel,
+  type CommissionSource,
 } from '@/lib/commissionDisplay'
 
 interface Row {
@@ -15,7 +16,7 @@ interface Row {
   profile_id: string | null
   quote_id: string | null
   external_id: string | null
-  source: 'native' | 'builder'
+  source: CommissionSource
   description: string | null
   amount_cents: number
   status: 'pending' | 'earned' | 'paid' | 'void'
@@ -23,6 +24,7 @@ interface Row {
   paid_at: string | null
   paid_reference: string | null
   conflict: boolean
+  needs_review: boolean
   notes: string | null
   builder: { name: string } | null
   rep: { full_name: string | null; user_id: string | null } | null
@@ -30,6 +32,7 @@ interface Row {
   // Joined from the linked quote so builder-source rows can show a
   // composed description ("<customer> — <platform> · <ref> — $<total>")
   // even when Connect didn't include one on the commission payload.
+  // Resale rows have no quote; description names the car directly.
   quote: {
     external_id: string | null
     price_cents: number
@@ -53,6 +56,14 @@ function describeRow(r: Row): string {
     if (composed) return composed
   }
   return '—'
+}
+
+function sourceBadgeBg(source: CommissionSource): string {
+  switch (source) {
+    case 'builder': return '#DCE6F0'  // Connect blue-grey
+    case 'resale':  return '#E6DCE6'  // Resale muted mauve
+    case 'native':  return '#E4E1D4'  // Native warm neutral
+  }
 }
 
 // Reps are read from the staff_profiles view so we can fall back
@@ -87,7 +98,7 @@ export function CommissionsAdmin() {
       let q = supabase.from('commissions').select(`
         id, builder_id, profile_id, quote_id, external_id, source,
         description, amount_cents, status, earned_at, paid_at,
-        paid_reference, conflict, notes,
+        paid_reference, conflict, needs_review, notes,
         builder:builders(name),
         rep:profiles!commissions_profile_id_fkey(full_name, user_id),
         quote:quotes!commissions_quote_id_fkey(external_id, price_cents, total_cents, external_platform_name,
@@ -229,7 +240,7 @@ export function CommissionsAdmin() {
   })
 
   function exportCsv() {
-    const header = ['id', 'builder', 'rep', 'source', 'status', 'amount_cents', 'description', 'earned_at', 'paid_at', 'paid_reference', 'external_id', 'conflict']
+    const header = ['id', 'builder', 'rep', 'source', 'status', 'amount_cents', 'description', 'earned_at', 'paid_at', 'paid_reference', 'external_id', 'conflict', 'needs_review']
     const lines = [header.join(',')]
     for (const r of rows ?? []) {
       const cells = [
@@ -237,7 +248,7 @@ export function CommissionsAdmin() {
         commissionSourceLabel(r.source), r.status, String(r.amount_cents),
         JSON.stringify(describeRow(r)), r.earned_at ?? '',
         r.paid_at ?? '', r.paid_reference ?? '', r.external_id ?? '',
-        String(r.conflict),
+        String(r.conflict), String(r.needs_review),
       ]
       lines.push(cells.map(c => typeof c === 'string' && c.includes(',') ? `"${c.replace(/"/g, '""')}"` : c).join(','))
     }
@@ -358,7 +369,9 @@ export function CommissionsAdmin() {
               </thead>
               <tbody>
                 {(rows ?? []).map(r => (
-                  <tr key={r.id} className={`border-b border-[var(--color-border)] last:border-0 ${r.conflict ? 'bg-[var(--color-danger)]/5' : ''}`}>
+                  <tr key={r.id}
+                      data-testid={r.needs_review ? 'commission-needs-review' : undefined}
+                      className={`border-b border-[var(--color-border)] last:border-0 ${r.conflict ? 'bg-[var(--color-danger)]/5' : r.needs_review ? 'bg-[#FCEFD3]/60' : ''}`}>
                     <td className="px-2 py-1.5">
                       <input type="checkbox"
                         checked={selected.has(r.id)}
@@ -387,8 +400,16 @@ export function CommissionsAdmin() {
                     <td className="px-3 py-1.5">
                       {r.quote_id ? <Link to={`/ops/quotes/${r.quote_id}`} className="text-[var(--color-accent)] hover:underline">{describeRow(r)}</Link> : describeRow(r)}
                       {r.conflict && <span className="ml-2 text-xs text-[var(--color-danger)]">(conflict)</span>}
+                      {r.needs_review && <span className="ml-2 text-xs text-[#9C6B00]" title="rep_email didn't resolve to an HH profile — reassign">needs review</span>}
                     </td>
-                    <td className="px-3 py-1.5 text-xs uppercase tracking-wide text-[var(--color-muted)]">{commissionSourceLabel(r.source)}</td>
+                    <td className="px-3 py-1.5">
+                      <span
+                        className="inline-block px-1.5 py-0.5 text-[10px] uppercase tracking-wide rounded"
+                        style={{ backgroundColor: sourceBadgeBg(r.source) }}
+                      >
+                        {commissionSourceLabel(r.source)}
+                      </span>
+                    </td>
                     <td className="px-3 py-1.5 text-xs uppercase tracking-wide">{r.status}</td>
                     <td className="px-3 py-1.5 text-right">${(r.amount_cents / 100).toLocaleString()}</td>
                     <td className="px-3 py-1.5 text-xs text-[var(--color-muted)]">{r.earned_at ? new Date(r.earned_at).toLocaleDateString() : '—'}</td>

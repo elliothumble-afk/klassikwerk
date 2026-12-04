@@ -115,7 +115,13 @@ export function composeBuilderCommissionDescription(q: CommissionDescriptionInpu
 }
 
 // Human label for a commission row's origin. Builder-source rows are
-// Connect today; native rows are HH-authored.
-export function commissionSourceLabel(source: 'native' | 'builder'): string {
-  return source === 'builder' ? 'Connect' : 'Native'
+// Connect today; native rows are HH-authored; resale rows come from
+// ECD Connect's resale brokerage.
+export type CommissionSource = 'native' | 'builder' | 'resale'
+export function commissionSourceLabel(source: CommissionSource): string {
+  switch (source) {
+    case 'builder': return 'Connect'
+    case 'resale':  return 'Resale'
+    case 'native':  return 'Native'
+  }
 }

@@ -89,9 +89,9 @@ export function ScheduledJobsPanel({ builder }: Props) {
   const { data: jobs } = useQuery({
     queryKey: ['scheduled-jobs'],
     queryFn: async () => {
-      const { data, error } = await supabase.from('scheduled_jobs_public').select('*')
+      const { data, error } = await supabase.rpc('scheduled_jobs_public')
       if (error) throw error
-      return (data ?? []) as JobRow[]
+      return ((data ?? []) as unknown) as JobRow[]
     },
     staleTime: 60_000,
   })

@@ -24,6 +24,7 @@ export type Database = {
           title: string | null
           active: boolean
           home_prefs: Json
+          email: string | null
           created_at: string
           updated_at: string
         }
@@ -36,6 +37,7 @@ export type Database = {
           title?: string | null
           active?: boolean
           home_prefs?: Json
+          email?: string | null
           created_at?: string
           updated_at?: string
         }
@@ -47,6 +49,7 @@ export type Database = {
           title?: string | null
           active?: boolean
           home_prefs?: Json
+          email?: string | null
           updated_at?: string
         }
         Relationships: []
@@ -1522,6 +1525,16 @@ export type Database = {
       clear_synced_option_platforms: {
         Args: { target_builder: string }
         Returns: number
+      }
+      scheduled_jobs_public: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          jobname: string
+          schedule: string
+          active: boolean
+          last_run_at: string | null
+          last_run_status: string | null
+        }[]
       }
     }
     Enums: Record<string, never>
